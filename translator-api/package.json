@@ -1,0 +1,8 @@
+{
+  "name": "bruno-translator-api",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@usebruno/converters": "^0.19.0"
+  }
+}

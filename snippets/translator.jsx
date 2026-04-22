@@ -1,109 +1,15 @@
 export const Translator = () => {
-  // Postman to Bruno script translator
-  const postmanTranslation = (script) => {
-    if (!script || script.trim() === '') {
-      return script;
-    }
-
-    try {
-      let translatedScript = script;
-
-      // Basic Postman to Bruno API conversions
-      const conversions = [
-        // Test function conversions
-        {
-          pattern: /pm\.test\s*\(\s*["'`]([^"'`]+)["'`]\s*,\s*function\s*\(\s*\)\s*\{/g,
-          replacement: 'test("$1", function() {'
-        },
-        // Response status conversions
-        {
-          pattern: /pm\.response\.to\.have\.status\((\d+)\)/g,
-          replacement: 'expect(res.getStatus()).to.equal($1)'
-        },
-        // Response body JSON access
-        {
-          pattern: /pm\.response\.json\(\)/g,
-          replacement: 'res.getBody()'
-        },
-        // Environment variable operations
-        {
-          pattern: /pm\.environment\.set\s*\(\s*["'`]([^"'`]+)["'`]\s*,\s*([^)]+)\)/g,
-          replacement: 'bru.setEnvVar("$1", $2)'
-        },
-        {
-          pattern: /pm\.environment\.get\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
-          replacement: 'bru.getEnvVar("$1")'
-        },
-        // Global variable operations
-        {
-          pattern: /pm\.globals\.set\s*\(\s*["'`]([^"'`]+)["'`]\s*,\s*([^)]+)\)/g,
-          replacement: 'bru.setVar("$1", $2)'
-        },
-        {
-          pattern: /pm\.globals\.get\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
-          replacement: 'bru.getVar("$1")'
-        },
-        // Collection variable operations
-        {
-          pattern: /pm\.collectionVariables\.set\s*\(\s*["'`]([^"'`]+)["'`]\s*,\s*([^)]+)\)/g,
-          replacement: 'bru.setVar("$1", $2)'
-        },
-        {
-          pattern: /pm\.collectionVariables\.get\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
-          replacement: 'bru.getVar("$1")'
-        },
-        // Response time assertions
-        {
-          pattern: /pm\.expect\s*\(\s*pm\.response\.responseTime\s*\)\.to\.be\.below\s*\(\s*(\d+)\s*\)/g,
-          replacement: 'expect(res.getResponseTime()).to.be.below($1)'
-        },
-        // Response header assertions
-        {
-          pattern: /pm\.response\.to\.have\.header\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
-          replacement: 'expect(res.getHeader("$1")).to.exist'
-        },
-        // Response body text
-        {
-          pattern: /pm\.response\.text\(\)/g,
-          replacement: 'res.getBody()'
-        },
-        // Basic expect conversions
-        {
-          pattern: /pm\.expect\s*\(\s*([^)]+)\s*\)\.to\.eql\s*\(\s*([^)]+)\s*\)/g,
-          replacement: 'expect($1).to.equal($2)'
-        },
-        {
-          pattern: /pm\.expect\s*\(\s*([^)]+)\s*\)\.to\.equal\s*\(\s*([^)]+)\s*\)/g,
-          replacement: 'expect($1).to.equal($2)'
-        },
-        // Response size
-        {
-          pattern: /pm\.response\.responseSize/g,
-          replacement: 'res.getSize()'
-        }
-      ];
-
-      // Apply all conversions
-      conversions.forEach(({ pattern, replacement }) => {
-        translatedScript = translatedScript.replace(pattern, replacement);
-      });
-
-      return translatedScript;
-    } catch (error) {
-      console.error('Translation error:', error);
-      return script;
-    }
-  };
+  const TRANSLATE_API_URL = 'http://localhost:3000/api/translate';
 
   const [mounted, setMounted] = useState(false);
   const [pmCode, setPmCode] = useState('// translate your awesome code');
   const [translatedCode, setTranslatedCode] = useState('');
+  const [translationPending, setTranslationPending] = useState(false);
   const [layoutMode, setLayoutMode] = useState('col');
   const [editorTheme, setEditorTheme] = useState('dark');
 
   useEffect(() => {
     setMounted(true);
-    // Load saved code
     if (typeof window !== 'undefined') {
       const savedPmCode = localStorage.getItem('pmCode');
       if (savedPmCode) {
@@ -113,10 +19,42 @@ export const Translator = () => {
   }, []);
 
   useEffect(() => {
-    if (mounted) {
-      const output = postmanTranslation(pmCode);
-      setTranslatedCode(output);
+    if (!mounted) return;
+    if (pmCode == null || pmCode.trim() === '') {
+      setTranslatedCode(pmCode ?? '');
+      setTranslationPending(false);
+      return;
     }
+
+    setTranslationPending(true);
+
+    const controller = new AbortController();
+
+    fetch(TRANSLATE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: pmCode }),
+      signal: controller.signal
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.translated != null) {
+          setTranslatedCode(data.translated);
+        } else {
+          setTranslatedCode(pmCode);
+        }
+      })
+      .catch((err) => {
+        if (err.name !== 'AbortError') {
+          console.warn('Translation API error:', err);
+          setTranslatedCode(pmCode);
+        }
+      })
+      .finally(() => setTranslationPending(false));
+
+    return () => {
+      controller.abort();
+    };
   }, [pmCode, mounted]);
 
   const savePmCode = (code) => {
@@ -128,7 +66,7 @@ export const Translator = () => {
 
   const copyClipboard = () => {
     if (typeof window !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(translatedCode).then(() => {
+      navigator.clipboard.writeText(translatedCode || '').then(() => {
         const toast = document.createElement('div');
         toast.textContent = 'Copied to clipboard!';
         toast.style.cssText = `
@@ -161,9 +99,9 @@ export const Translator = () => {
 
   if (!mounted) {
     return (
-      <div style={{ 
-        width: '100%', 
-        padding: '2rem', 
+      <div style={{
+        width: '100%',
+        padding: '2rem',
         textAlign: 'center',
         color: '#666'
       }}>
@@ -205,7 +143,7 @@ export const Translator = () => {
               <option value="light">Light</option>
             </select>
           </label>
-          
+
           <div style={{ display: 'flex', gap: '0.25rem', border: `1px solid ${borderColor}`, borderRadius: '0.375rem', padding: '0.125rem' }}>
             <button
               onClick={() => setLayoutMode('col')}
@@ -372,7 +310,14 @@ export const Translator = () => {
                 display: 'block'
               }}
             />
-            <span>Bruno Script</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span>Bruno Script</span>
+              {translationPending ? (
+                <span style={{ fontWeight: '400', color: isDark ? '#858585' : '#6B7280' }}>
+                  Translating…
+                </span>
+              ) : null}
+            </span>
           </div>
           <textarea
             value={translatedCode}
@@ -388,7 +333,9 @@ export const Translator = () => {
               outline: 'none',
               resize: 'none',
               backgroundColor: bgColor,
-              color: textColor
+              color: textColor,
+              opacity: translationPending ? 0.85 : 1,
+              transition: 'opacity 0.15s ease'
             }}
             placeholder="Translated Bruno script will appear here..."
             spellCheck={false}
